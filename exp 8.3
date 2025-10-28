@@ -1,0 +1,115 @@
+// Import dependencies
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const bodyParser = require('body-parser');
+
+const app = express();
+app.use(bodyParser.json());
+
+// Secret key for JWT signing
+const SECRET_KEY = 'supersecretkey123';
+
+// Hardcoded users (for simplicity)
+const users = [
+  { username: 'admin', password: 'admin123', role: 'Admin' },
+  { username: 'mod', password: 'mod123', role: 'Moderator' },
+  { username: 'user', password: 'user123', role: 'User' }
+];
+
+// ===========================
+// 1️⃣ LOGIN ROUTE (Issue JWT)
+// ===========================
+app.post('/login', (req, res) => {
+  const { username, password } = req.body;
+
+  // Find user
+  const user = users.find(u => u.username === username && u.password === password);
+  if (!user) {
+    return res.status(401).json({ message: 'Invalid username or password' });
+  }
+
+  // Create token with role in payload
+  const token = jwt.sign(
+    { username: user.username, role: user.role },
+    SECRET_KEY,
+    { expiresIn: '1h' }
+  );
+
+  res.json({
+    message: 'Login successful',
+    token
+  });
+});
+
+// ===========================
+// 2️⃣ JWT VERIFICATION MIDDLEWARE
+// ===========================
+function verifyToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1]; // Bearer <token>
+
+  if (!token) {
+    return res.status(403).json({ message: 'Access denied. No token provided.' });
+  }
+
+  jwt.verify(token, SECRET_KEY, (err, decoded) => {
+    if (err) {
+      return res.status(403).json({ message: 'Invalid or expired token.' });
+    }
+    req.user = decoded; // attach decoded user info to request
+    next();
+  });
+}
+
+// ===========================
+// 3️⃣ ROLE AUTHORIZATION MIDDLEWARE
+// ===========================
+function authorizeRoles(...allowedRoles) {
+  return (req, res, next) => {
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        message: `Access denied. ${req.user.role} is not allowed to access this route.`,
+      });
+    }
+    next();
+  };
+}
+
+// ===========================
+// 4️⃣ PROTECTED ROUTES BY ROLE
+// ===========================
+
+// 🧑‍💼 User route (any authenticated user)
+app.get('/profile', verifyToken, authorizeRoles('User', 'Moderator', 'Admin'), (req, res) => {
+  res.json({
+    message: `Welcome to your profile, ${req.user.username} (${req.user.role}).`,
+  });
+});
+
+// 🧑‍🔧 Moderator route
+app.get('/manage', verifyToken, authorizeRoles('Moderator', 'Admin'), (req, res) => {
+  res.json({
+    message: `Hello ${req.user.username}, you have moderator privileges.`,
+  });
+});
+
+// 👑 Admin route
+app.get('/admin', verifyToken, authorizeRoles('Admin'), (req, res) => {
+  res.json({
+    message: `Welcome ${req.user.username}, you are an Admin.`,
+  });
+});
+
+// ===========================
+// 5️⃣ PUBLIC ROUTE
+// ===========================
+app.get('/', (req, res) => {
+  res.send('Public route — no authentication required.');
+});
+
+// ===========================
+// 6️⃣ START SERVER
+// ===========================
+const PORT = 5000;
+app.listen(PORT, () => console.log(`✅ Server running at http://localhost:${PORT}`));
+
